@@ -75,6 +75,8 @@ $env:M9_DNG_CONVERTER = "D:\Adobe\Adobe DNG Converter.exe"
 
 ## 独立环境与复现
 
+2026-11-27 起，直接依赖及两份锁文件统一使用 `rawpy==0.28.0`；官方 wheel 使用 LibRaw 0.22.2，RAW 入口会拒绝缺少本轮安全修复的旧 LibRaw 运行库。已有环境请重新运行下方安装脚本，保留原来的 CPU/CUDA 设备选择；只更新 Python 源码不能升级已经安装的解码器。历史实拍记录中的 rawpy 0.25.1 / LibRaw 0.21.4 是当时的环境，不代表新依赖的验收。新旧解码器的像素差异与本轮验证范围见 [审计修复记录](AUDIT_FIXES_20261127.md)。
+
 依赖安装在项目内 `.venv`，不修改系统或 Miniconda 的包。新环境使用 Python 3.12；安装脚本优先查找用户目录下的 Miniconda Python，也可以指定解释器：
 
 ```powershell

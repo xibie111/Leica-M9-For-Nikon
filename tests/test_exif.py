@@ -2,7 +2,6 @@ from io import BytesIO
 import json
 from pathlib import Path
 import struct
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
@@ -166,15 +165,17 @@ def test_resource_and_interrupt_exceptions_are_not_hidden(jpeg, metadata, monkey
         exif.add_nef_exif(jpeg, Path("source.NEF"), (31, 19))
 
 
-@pytest.mark.parametrize("iso", [65535, 65536, 128000, 2**32 - 1])
+@pytest.mark.parametrize("iso", [65534, 65535, 65536, 128000, 2**32 - 1])
 def test_high_iso_uses_legal_short_sentinel_and_long_iso_speed(jpeg, metadata, iso):
     metadata[0]["ISOSpeedRatings"] = iso
     output, _ = exif.add_nef_exif(jpeg, Path("source.NEF"), (31, 19))
     _, nested, payload = _read(output)
     assert nested[34855] == min(iso, 65535)
-    if iso > 65535:
+    if iso >= 65535:
         assert nested[34864] == 3 and nested[34867] == iso
         assert _type_codes(payload)[1][34867][0] == 4
+    else:
+        assert 34864 not in nested and 34867 not in nested
     assert _type_codes(payload)[1][34855][0] == 3
 
 
@@ -252,20 +253,18 @@ def test_reader_filters_root_and_exif_without_loading_pixels(tmp_path, monkeypat
     pixels.assert_not_called()
 
 
-def test_reader_skips_broken_optional_tag_without_touching_excluded_tags(monkeypatch):
-    good = SimpleNamespace(count=5, value="NIKON")
-    class Broken:
-        count = 12
-        @property
-        def value(self):
-            raise ValueError("broken")
-    excluded = Mock()
-    tags = {271: good, 272: Broken(), 34665: SimpleNamespace(value={"LensModel": "Lens", "MakerNote": excluded}),
-            34853: excluded, 42033: excluded}
-    context = Mock()
-    context.__enter__ = Mock(return_value=SimpleNamespace(pages=[SimpleNamespace(tags=tags)]))
-    context.__exit__ = Mock(return_value=False)
-    monkeypatch.setattr(exif.tifffile, "TiffFile", Mock(return_value=context))
-    values, skipped = exif._read_nef_fields(Path("source.NEF"))
+def test_reader_skips_broken_optional_tag_without_touching_excluded_tags(tmp_path):
+    # Invalid private offsets must never be followed; an invalid optional Model
+    # must not prevent retaining Make and the nested LensModel.
+    root_size, exif_size = 2 + 5 * 12 + 4, 2 + 2 * 12 + 4
+    exif_offset, payload_offset = 8 + root_size, 8 + root_size + exif_size
+    root = [(271, 2, 6, payload_offset), (272, 999, 1, 0),
+            (34665, 4, 1, exif_offset), (34853, 4, 1, 2**32 - 1),
+            (42033, 7, 2**32 - 1, 0)]
+    nested = [(42036, 2, 5, payload_offset + 6), (37500, 7, 2**32 - 1, 0)]
+    def directory(entries):
+        return struct.pack("<H", len(entries)) + b"".join(struct.pack("<HHII", *tag) for tag in entries) + b"\0" * 4
+    source = tmp_path / "source.NEF"
+    source.write_bytes(b"II*\0\x08\0\0\0" + directory(root) + directory(nested) + b"NIKON\0Lens\0")
+    values, skipped = exif._read_nef_fields(source)
     assert values == {"Make": "NIKON", "LensModel": "Lens"} and "Model" in skipped
-    assert not excluded.mock_calls

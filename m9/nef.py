@@ -40,6 +40,19 @@ def _sha256(path):
     return digest.hexdigest()
 
 
+def _source_identity(path):
+    stat = path.stat()
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+def _check_source(source, identity, digest=None):
+    """Reject a changed input before publishing pixels and metadata from different versions."""
+    if (_source_identity(source) != identity
+            or (digest is not None and _sha256(source) != digest)
+            or _source_identity(source) != identity):
+        raise RuntimeError("Source NEF changed during processing; no result was published")
+
+
 def _json_value(value):
     if isinstance(value, np.ndarray):
         return value.tolist()
@@ -121,7 +134,6 @@ def _publish(temp, final):
         os.rename(temp, final)
     else:
         os.link(temp, final)
-        os.unlink(temp)
 
 
 def _p3_strip(rgb, x, work, mask):
@@ -246,12 +258,16 @@ def _process_nef(source, output_dir, method, resolution, device, converter, prog
         with phase("models", f"{model_message}，设备 {selected}"):
             st = session.get_model()
         with phase("raw", "转换并解码 RAW" if method == "dng" else "直接解码 NEF"):
+            source_identity = _source_identity(source)
+            source_digest = _sha256(source)
+            _check_source(source, source_identity)
             decoded = _native_decode(source) if method == "native" and _native_decode is not None else None
             if decoded is None:
                 decoded = load_nef(source, method=method, converter=converter, progress=notify)
             linear, cam2srgb, info = decoded
             del decoded
             zoom = _tele_zoom(str(source))
+            _check_source(source, source_identity)
         source_size = [int(linear.shape[1]), int(linear.shape[0])]
         with phase("frontend", "tele M9 测光与色彩处理"):
             fe = b2y_from_raw(linear, cam2srgb, info, ev=0.0, camera="tele")
@@ -266,7 +282,7 @@ def _process_nef(source, output_dir, method, resolution, device, converter, prog
                                                   zoom=zoom, scene="common", style_trans_on=True)
         import torch
         report = {
-            "status": "complete", "input": str(source), "input_sha256": _sha256(source),
+            "status": "complete", "input": str(source), "input_sha256": source_digest,
             "method": method, "resolution": resolution, "device_requested": device,
             "device": selected, "input_size": source_size,
             "output_size": [int(image.shape[1]), int(image.shape[0])],
@@ -297,11 +313,12 @@ def _process_nef(source, output_dir, method, resolution, device, converter, prog
         with _target(output_dir, stem) as target:
             report["output"] = str(target)
             report["record"] = str(target.with_suffix(".json")) if write_json else None
-            _write_result(data, report, target, write_json=write_json)
+            _write_result(data, report, target, write_json=write_json,
+                          before_publish=lambda: _check_source(source, source_identity, source_digest))
     return report
 
 
-def _write_result(data, report, target, write_json=False):
+def _write_result(data, report, target, write_json=False, *, before_publish=None):
     """Publish complete files; roll back only files published by this invocation."""
     temporary = []
     published = []
@@ -318,9 +335,13 @@ def _write_result(data, report, target, write_json=False):
                 stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
+        if before_publish is not None:
+            before_publish()
         for temp, (final, _) in zip(temporary, payloads):
             _publish(temp, final)
             published.append(final)
+            # Register the exclusive link before cleanup can fail, so rollback owns it.
+            temp.unlink(missing_ok=True)
     except BaseException:
         for path in published:
             path.unlink(missing_ok=True)

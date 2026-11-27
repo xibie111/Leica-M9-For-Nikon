@@ -41,7 +41,8 @@ def render(path: str, out: str, lux_index: float | None = None, cct: float | Non
                         style_trans_on=style_on)
     if verbose:
         a = fe.ae
-        print(f"[{camera} x{zoom:.2f}] {os.path.basename(path)}: {fe.info.make} {fe.info.model} EV100={fe.info.ev100:.2f} "
+        ev_text = "unknown" if fe.info.ev100 is None else f"{fe.info.ev100:.2f}"
+        print(f"[{camera} x{zoom:.2f}] {os.path.basename(path)}: {fe.info.make} {fe.info.model} EV100={ev_text} "
               f"lux_index={fe.lux_index:.0f} cct={fe.cct:.0f} | AE base={a.base_target:.1f} "
               f"style={a.style_scale:.2f} mid={a.mid_target:.1f} dr={a.dr_b2d:.1f} "
               f"exp_mid={a.exp_mid:.2f} exp_short={a.exp_short:.2f} adrc={a.adrc_gain:.2f} "

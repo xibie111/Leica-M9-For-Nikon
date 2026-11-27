@@ -15,7 +15,7 @@ pluggy==1.7.0
 psutil==7.1.0
 Pygments==2.21.0
 pytest==8.4.2
-rawpy==0.25.1
+rawpy==0.28.0
 setuptools==84.0.0
 sympy==1.14.0
 tifffile==2025.10.16

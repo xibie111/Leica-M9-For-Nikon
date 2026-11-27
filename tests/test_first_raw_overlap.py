@@ -105,7 +105,7 @@ def wire(tmp_path, monkeypatch):
                         del view
                         slot.close()
                         identity, digest = path_identity(source), sha256(source)
-                        info = RawInfo(exposure_time=.01, iso=100., fnumber=2.8, cct=5500.,
+                        info = RawInfo(exposure_time=.01, iso=100., fnumber=2.8, cct=5500., ev100=float(np.log2(2.8**2 / .01)),
                             make="NIKON", model="synthetic", as_shot_neutral=np.array([.5,1.,.7], dtype=np.float64),
                             extra={"method":"native", "decoded_dimensions":[2,3]})
                         packet = dict(kind="READY", owner=self.owner, request_id=message["request_id"],

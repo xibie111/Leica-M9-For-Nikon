@@ -253,7 +253,9 @@ def build(output, downloads, version):
             raise RuntimeError(f"Installed wheel differs from lock: {name}")
     subprocess.run([str(runtime / "python.exe"), "-B", "-c",
                     "import tkinter,torch,rawpy,cv2,numpy,PIL.Image,psutil,tifffile; "
-                    "from m9.nef import process_nef; print('Portable runtime imports: PASS')"],
+                    "from m9.nef import process_nef; "
+                    "from m9.raw_runtime import require_safe_libraw; require_safe_libraw(); "
+                    "print('Portable runtime imports and LibRaw security version: PASS')"],
                    cwd=bundle, env=environment, check=True)
     licenses = bundle / "licenses"
     shutil.copytree(crt_notices, licenses / "msvc")

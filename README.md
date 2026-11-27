@@ -52,6 +52,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup_nef.ps1 -Device cpu
 
 更新代码后，请关闭旧窗口再重新启动。安装、解释器选择、下载源与排错详见 [NEF 使用说明](docs/NEF_GUIDE.md)。
 
+2026-11-27 的审计修复升级了 RAW 解码依赖；已有环境需要重新运行对应设备的安装脚本，旧免安装包需要重新构建。修复清单、705 项通过的回归及公开 NEF 对照结果见 [审计修复记录](docs/AUDIT_FIXES_20261127.md)。
+
 ### 单张命令行
 
 直接处理 NEF：

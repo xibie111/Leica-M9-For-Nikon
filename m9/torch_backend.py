@@ -63,6 +63,10 @@ class TorchBackend:
         missing = required.difference(net.p)
         if missing:
             raise ValueError(f"Missing network layers: {', '.join(sorted(missing)[:5])}")
+        if model != "colorfix":
+            missing_gains = {"tail_up1_conv_transpose", "tail_up2_conv_transpose"}.difference(net.up_gain)
+            if missing_gains:
+                raise ValueError(f"Missing upsampling gains: {', '.join(sorted(missing_gains))}")
         finite = []
         for name in required:
             weights, bias, lo, hi = net.p[name]

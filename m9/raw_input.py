@@ -23,7 +23,9 @@ import rawpy
 
 from . import frontend
 from .frontend import RawInfo
+from .metadata import iso_from_tags
 from .nikon_matrices import lookup_nikon_matrix, nikon_matrix_catalog
+from .raw_runtime import require_safe_libraw
 
 
 def _report(progress, stage: str, message: str):
@@ -81,7 +83,7 @@ def convert_nef_to_dng(path: str | Path, converter: str | Path | None = None, pr
 def _exposure_info(tags: dict) -> RawInfo:
     info = RawInfo(exposure_time=frontend._num(tags.get("ExposureTime")),
                    fnumber=frontend._num(tags.get("FNumber")),
-                   iso=frontend._num(tags.get("ISOSpeedRatings") or tags.get("PhotographicSensitivity")),
+                   iso=float(iso_from_tags(tags)),
                    baseline_exposure=frontend._num(tags.get("BaselineExposure")),
                    make=str(tags.get("Make", "")).strip(), model=str(tags.get("Model", "")).strip())
     for name in ("exposure_time", "fnumber", "iso"):
@@ -354,6 +356,7 @@ def _native_nef(path: Path, info: RawInfo, progress=None):
 
 
 def _read_nef_source(path: Path, progress=None):
+    require_safe_libraw()
     if path.suffix.lower() != ".nef":
         raise ValueError("Input must be a Nikon .NEF file")
     if not path.is_file() or path.stat().st_size == 0:

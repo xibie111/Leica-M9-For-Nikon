@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import platform
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -39,7 +40,7 @@ def _to_wsl(p: str) -> str:
 
 class QnnSimBackend:
     def __init__(self, sdk: str, models: str, jobs: int):
-        self.sdk, self.models, self.jobs = sdk, models, jobs
+        self.sdk, self.models, self.jobs = os.path.abspath(sdk), os.path.abspath(models), jobs
         self.windows = platform.system() == "Windows"
 
     @classmethod
@@ -54,13 +55,16 @@ class QnnSimBackend:
 
     def _cmd(self, ctx: str, ilist: str, outdir: str, cwd: str) -> list[str]:
         q = _to_wsl(self.sdk) if self.windows else self.sdk
-        sh = (f"cd '{_to_wsl(cwd) if self.windows else cwd}' && "
-              f"LD_LIBRARY_PATH='{q}/lib/x86_64-linux-clang' '{q}/bin/x86_64-linux-clang/qnn-net-run' "
-              f"--backend '{q}/lib/x86_64-linux-clang/libQnnHtp.so' "
-              f"--retrieve_context '{_to_wsl(ctx) if self.windows else ctx}' --input_list '{ilist}' "
-              f"--output_dir '{outdir}' --use_native_input_files --use_native_output_files")
-        return (["wsl", "-d", os.environ.get("M9_WSL_DISTRO", "Ubuntu-24.04"), "bash", "-c", sh]
-                if self.windows else ["bash", "-c", sh])
+        args = [f"{q}/bin/x86_64-linux-clang/qnn-net-run",
+                "--backend", f"{q}/lib/x86_64-linux-clang/libQnnHtp.so",
+                "--retrieve_context", _to_wsl(ctx) if self.windows else ctx,
+                "--input_list", ilist, "--output_dir", outdir,
+                "--use_native_input_files", "--use_native_output_files"]
+        if not self.windows:
+            return args
+        command = ["env", f"LD_LIBRARY_PATH={q}/lib/x86_64-linux-clang", *args]
+        sh = f"cd {shlex.quote(_to_wsl(cwd))} && exec {shlex.join(command)}"
+        return ["wsl", "-d", os.environ.get("M9_WSL_DISTRO", "Ubuntu-24.04"), "bash", "-c", sh]
 
     def run(self, model: str, x: np.ndarray) -> np.ndarray:
         """x: [N,H,W,C] values 0..255 -> [N,h,w,3] float32 0..255."""
@@ -78,7 +82,11 @@ class QnnSimBackend:
                     for i in groups[gi]:
                         u8[i].tofile(os.path.join(d, f"in{i}.raw"))
                         f.write(f"input:=in{i}.raw\n")
-                r = subprocess.run(self._cmd(ctx, "list.txt", "out", d), capture_output=True, text=True)
+                env = os.environ.copy()
+                if not self.windows:
+                    env["LD_LIBRARY_PATH"] = os.path.join(self.sdk, "lib", "x86_64-linux-clang")
+                r = subprocess.run(self._cmd(ctx, "list.txt", "out", d), cwd=d, env=env,
+                                   capture_output=True, text=True)
                 if r.returncode != 0:
                     raise RuntimeError(f"qnn-net-run failed ({model}): {r.stdout[-2000:]}{r.stderr[-2000:]}")
                 return gi

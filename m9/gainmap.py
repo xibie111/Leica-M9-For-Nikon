@@ -83,9 +83,10 @@ def linear_frame_yuv(fe: frontend.FrontEndResult, ev: float = 0.0):
 
     from concurrent.futures import ThreadPoolExecutor
     n = os.cpu_count() or 4
-    bd = np.linspace(0, lin.shape[0], 2 * n + 1).astype(int)
-    with ThreadPoolExecutor(n) as ex:
-        list(ex.map(lambda i: strip(bd[i], bd[i + 1]), range(2 * n)))
+    tasks = min(2 * n, lin.shape[0])
+    bd = np.linspace(0, lin.shape[0], tasks + 1).astype(int)
+    with ThreadPoolExecutor(min(n, tasks)) as ex:
+        list(ex.map(lambda i: strip(bd[i], bd[i + 1]), range(tasks)))
     return out, dg
 
 

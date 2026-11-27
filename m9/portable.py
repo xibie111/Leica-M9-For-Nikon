@@ -79,6 +79,7 @@ def check_runtime(root=ROOT):
     import rawpy
     import tifffile
     from .device import resolve_device
+    from .raw_runtime import require_safe_libraw
 
     release = json.loads((root / "RELEASE.json").read_text(encoding="utf-8"))
     if sys.version_info[:3] != (3, 12, 4):
@@ -87,6 +88,7 @@ def check_runtime(root=ROOT):
         actual = importlib.metadata.version(name)
         if actual != version:
             raise RuntimeError(f"Dependency mismatch: {name} {actual}, expected {version}")
+    require_safe_libraw()
     resolve_device("cuda")
     tensor = torch.arange(1024, dtype=torch.float32, device="cuda")
     value = (tensor * tensor).sum().item()

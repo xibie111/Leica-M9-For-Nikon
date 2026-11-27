@@ -10,7 +10,8 @@ import re
 import struct
 
 from PIL.TiffImagePlugin import IFDRational, ImageFileDirectory_v2
-import tifffile
+
+from .metadata import ISO_FIELDS, iso_from_tags, read_tiff_ifds
 
 
 # (TIFF tag, IFD0 or ExifIFD, value kind). No GPS, IDs, MakerNote or thumbnail.
@@ -33,37 +34,18 @@ _MAX_APP1 = 65533  # JPEG's two-byte segment length includes its own two bytes.
 
 def _read_nef_fields(source: Path):
     """Read only the root camera metadata and its standard Exif IFD; never pixels."""
-    values, skipped = {}, {}
-    with tifffile.TiffFile(source) as raw:
-        tags = raw.pages[0].tags
-        for name, (tag_id, _, _) in _FIELDS.items():
-            tag = tags.get(tag_id)
-            if tag is not None:
-                try:
-                    if tag.count > 4096:
-                        raise ValueError("metadata value is too long")
-                    values[name] = tag.value
-                except MemoryError:
-                    raise
-                except Exception as error:
-                    skipped[name] = f"read failed: {type(error).__name__}"
-        exif_tag = tags.get(34665)
-        if exif_tag is not None:
-            try:
-                exif = exif_tag.value
-                if not isinstance(exif, dict):
-                    raise ValueError("invalid Exif IFD")
-                for name, (tag_id, _, _) in _FIELDS.items():
-                    # tifffile spells SubsecTime differently from Pillow/ExifTags.
-                    source_name = tifffile.TIFF.TAGS.get(tag_id, name)
-                    if source_name in exif:
-                        values.setdefault(name, exif[source_name])
-                if values.get("ISOSpeedRatings") == 65535 and "ISOSpeed" in exif:
-                    values["ISOSpeedRatings"] = exif["ISOSpeed"]
-            except MemoryError:
-                raise
-            except Exception as error:
-                skipped["ExifIFD"] = f"read failed: {type(error).__name__}"
+    fields = {tag_id: name for name, (tag_id, _, _) in _FIELDS.items()}
+    pages, skipped = read_tiff_ifds(source, {**fields, **ISO_FIELDS}, subifds=False, skip_invalid=True)
+    values = dict(pages[0])
+    for name, value in values.pop("ExifTag", {}).items():
+        values.setdefault(name, value)
+    if "ISOSpeedRatings" in values:
+        try:
+            values["ISOSpeedRatings"] = iso_from_tags(values)
+        except ValueError as error:
+            values.pop("ISOSpeedRatings", None)
+            skipped["ISOSpeedRatings"] = str(error)
+    values = {name: value for name, value in values.items() if name in _FIELDS}
     return values, skipped
 
 
@@ -129,7 +111,7 @@ def _payload(fields: dict, size: tuple[int, int]) -> bytes:
         put(exif, tag, value, field_type)
     for name, value in fields.items():
         tag, nested, kind = _FIELDS[name]
-        if kind == "iso" and value > 65535:
+        if kind == "iso" and value >= 65535:
             put(exif, 34855, 65535, 3)
             put(exif, 34864, 3, 3)  # ISO speed, with its LONG value in ISOSpeed.
             put(exif, 34867, value, 4)

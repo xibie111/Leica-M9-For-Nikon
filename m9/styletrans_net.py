@@ -34,8 +34,9 @@ class StyleTransNet(torch.nn.Module):
             b = torch.tensor(z[n + "/b"], dtype=dtype, device=device)
             s, zp = float(z[n + "/s_out"]), float(z[n + "/zp_out"])
             self.p[n] = (W, b, (0 - zp) * s, (65535 - zp) * s)
-        self.up_gain = {"tail_up1_conv_transpose": float(self._up_gain(z, "tail_up1_conv_transpose")),
-                        "tail_up2_conv_transpose": float(self._up_gain(z, "tail_up2_conv_transpose"))}
+        self.up_gain = {name: self._up_gain(z, name)
+                        for name in ("tail_up1_conv_transpose", "tail_up2_conv_transpose")
+                        if name + "/gain" in z.files}
         self.chain_half = chain_half
         self.cat_order = cat_order
         self.clamp = clamp
@@ -43,7 +44,15 @@ class StyleTransNet(torch.nn.Module):
 
     @staticmethod
     def _up_gain(z, n):
-        return float(z[n + "/gain"][0]) if n + "/gain" in z.files else 1.0
+        gain = z[n + "/gain"]
+        # The fixed nearest-x2 layer exports one identical gain per channel.
+        if (gain.shape != (32,) or not np.isfinite(gain).all()
+                or not np.all(gain == gain[0])):
+            raise ValueError(f"Invalid upsampling gain: {n}")
+        value = float(gain[0])
+        if not np.isfinite(value):
+            raise ValueError(f"Invalid upsampling gain: {n}")
+        return value
 
     def conv(self, n, x):
         W, b, lo, hi = self.p[n]
@@ -71,7 +80,8 @@ class StyleTransNet(torch.nn.Module):
         return self.conv(p + "_fixed_conv_conv", torch.cat([r3, x], 1))
 
     def up(self, n, x):
-        return Fn.interpolate(x, scale_factor=2, mode="nearest") * self.up_gain[n]
+        # Retain the research fallback; strict preflight requires both gains.
+        return Fn.interpolate(x, scale_factor=2, mode="nearest") * self.up_gain.get(n, 1.0)
 
     def forward(self, rgb, mask):
         """rgb: (N,3,H,W) in [-1,1]; mask: (N,1,H,W) in [-1,1]. Returns (N,3,H,W) in [-1,1]."""

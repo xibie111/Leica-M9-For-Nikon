@@ -92,6 +92,8 @@ import sys
 import tkinter
 import cv2, numpy, rawpy, tifffile, PIL, psutil, torch
 from m9.nef import process_nef
+from m9.raw_runtime import require_safe_libraw
+require_safe_libraw()
 device = sys.argv[1]
 if torch.__version__ != sys.argv[2]:
     raise RuntimeError(f'Expected PyTorch {sys.argv[2]}, got {torch.__version__}')

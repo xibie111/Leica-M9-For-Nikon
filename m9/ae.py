@@ -92,6 +92,8 @@ def meter(lin_wb: np.ndarray, lux_index: float, camera: str = "main") -> AEResul
     t = _t(camera)
     m = t["metering"]
     blocks, pix = _stats(lin_wb)
+    if not np.isfinite(blocks).all() or not np.isfinite(pix).all() or not np.any(blocks > 0):
+        raise ValueError("RAW has no finite positive luminance for AE metering")
     lux = float(lux_index)
 
     # dynamic range bright/dark (percentile averages of the short/long hist bands)

@@ -4,6 +4,8 @@
 
 首个修订候选版本为 `0.1.0-candidate.2`。它仍是本地候选包：第二台电脑离线验收和第三方再分发权利未确认。实际结果见包内 `验收报告.md`；不要把自检、同机对照或 ZIP 校验当作跨设备验收。
 
+2026-11-27 的 [审计修复](AUDIT_FIXES_20261127.md) 更新了源码、打包清单与 `rawpy==0.28.0` 依赖锁；旧候选包不会随仓库更新而获得这些修复。本轮没有生成新的 Windows 包。后续构建需要新的候选版本与对应 wheelhouse，并重新执行 Windows、CUDA 和真实照片验收；构建和启动检查会核对实际加载的 LibRaw 安全版本。
+
 ## 构建
 
 在项目根目录使用 Windows x64 Python 3.12。先建立新的时间戳构建目录，冻结源码、工作区差异、依赖、输入和模型/调色资源哈希。原有工作区和旧候选不覆盖。
@@ -47,6 +49,8 @@ $env:M9_RUN_STRICT_SPEED_CUDA = "1"
 ```
 
 实拍工具 `tools/validate_windows_portable.py` 提供 `matrix`、`arm`、`compare`、`gui` 子命令。`matrix` 用冻结源码和包内解释器逐一运行相同输入；`compare` 核对 JPEG 字节、像素、尺寸、ICC、EXIF和原片哈希。`gui` 使用真实 Tk 回调和照片验证批量、失败重试、停止、关闭及重名防覆盖，同时检查资源清理；该自动化不等同视觉验收。
+
+`compare` 默认要求 Z6 III / Z7 II × native / dng × original / phone 的完整八项用例。自定义用例使用 `--config cases.json` 明确全部预期 ID；`matrix` 自动传入自己的配置。空结果、缺项、重复或多余 ID 均失败。比较时重新读取 JPEG 计算 SHA-256，并核对保存的记录，不能只依赖旧 JSON 中的哈希。
 
 Z6 III 的 DNG 路径在本轮本机 Adobe 转换器上出现 `Cannot init cloud download cache`，冻结源码环境也同样失败；对应实拍验收未完成。Z7 II 与原生 NEF 路径单独记录，不使用替代路径掩盖错误。
 

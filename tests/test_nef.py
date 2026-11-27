@@ -209,6 +209,58 @@ def test_core_failure_publishes_nothing_and_does_not_retry(pipeline, monkeypatch
     assert decode.call_count <= 1
 
 
+@pytest.mark.parametrize("method", ["dng", "native"])
+@pytest.mark.parametrize("change_stage", ["decode", "style", "exif", "temporary_write"])
+def test_source_change_aborts_before_publish(pipeline, monkeypatch, method, change_stage):
+    source, output, decode, _ = pipeline
+    events = []
+
+    def change_source():
+        source.write_bytes(b"another version of the source NEF")
+
+    if change_stage == "decode":
+        def decode_then_change(*args, **kwargs):
+            change_source()
+            return decode.return_value
+        decode.side_effect = decode_then_change
+    elif change_stage == "exif":
+        original = nef.add_nef_exif
+        def exif_then_change(*args, **kwargs):
+            result = original(*args, **kwargs)
+            change_source()
+            return result
+        monkeypatch.setattr(nef, "add_nef_exif", exif_then_change)
+    elif change_stage == "temporary_write":
+        original = nef.os.fsync
+        def sync_then_change(fd):
+            original(fd)
+            change_source()
+        monkeypatch.setattr(nef.os, "fsync", sync_then_change)
+
+    def progress(stage, message):
+        events.append(stage)
+        if change_stage == "style" and stage == "style":
+            change_source()
+
+    with pytest.raises(RuntimeError, match="Source NEF changed"):
+        nef.process_nef(source, output, method=method, progress=progress, write_json=True)
+    assert "done" not in events
+    assert not output.exists() or not list(output.iterdir())
+
+
+def test_native_prefetch_change_after_consumption_aborts(pipeline):
+    source, output, decode, _ = pipeline
+    def consume(path):
+        assert path == source
+        source.write_bytes(b"changed after cached native decode")
+        return decode.return_value
+
+    with pytest.raises(RuntimeError, match="Source NEF changed"):
+        nef.process_nef(source, output, method="native", _native_decode=consume)
+    decode.assert_not_called()
+    assert not output.exists() or not list(output.iterdir())
+
+
 def test_atomic_publish_rolls_back_when_second_publish_fails(tmp_path, monkeypatch):
     target = tmp_path / "result.jpg"
     real_publish = nef._publish
@@ -221,6 +273,24 @@ def test_atomic_publish_rolls_back_when_second_publish_fails(tmp_path, monkeypat
     monkeypatch.setattr(nef, "_publish", publish)
     with pytest.raises(OSError):
         nef._write_result(b"jpeg test", {}, target, write_json=True)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.skipif(nef.os.name == "nt", reason="POSIX exclusive hard-link publication")
+def test_atomic_publish_rolls_back_when_link_cleanup_fails(tmp_path, monkeypatch):
+    original = nef.os.unlink
+    failed = False
+    def unlink(path, *args, **kwargs):
+        nonlocal failed
+        if str(path).endswith(".part") and not failed:
+            failed = True
+            raise PermissionError("temporary unlink failed after publishing link")
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(nef.os, "unlink", unlink)
+
+    with pytest.raises(PermissionError, match="temporary unlink failed"):
+        nef._write_result(b"jpeg test", {}, tmp_path / "result.jpg", write_json=True)
+    assert failed
     assert not list(tmp_path.iterdir())
 
 

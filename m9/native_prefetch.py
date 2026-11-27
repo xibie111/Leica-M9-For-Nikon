@@ -300,7 +300,8 @@ class NativeLookahead:
                     raise ValueError("Native lookahead matrix differs")
                 if any(not np.isfinite(getattr(info, field)) or getattr(info, field) <= 0 for field in ("exposure_time", "iso", "fnumber", "cct")):
                     raise ValueError("Native lookahead exposure/CCT differs")
-                if any(not np.isfinite(getattr(info, field)) for field in ("ev100", "baseline_exposure")):
+                if any(getattr(info, field) is None or not np.isfinite(getattr(info, field))
+                       for field in ("ev100", "baseline_exposure")):
                     raise ValueError("Native lookahead exposure metadata is not finite")
                 if not isinstance(info.make, str) or not isinstance(info.model, str) or "NIKON" not in info.make.upper():
                     raise ValueError("Native lookahead camera metadata differs")

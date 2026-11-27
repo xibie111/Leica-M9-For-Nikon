@@ -45,6 +45,7 @@ def test_portable_does_not_inherit_external_model_or_python(monkeypatch, tmp_pat
 def test_portable_cuda_unavailable_is_failure(monkeypatch, tmp_path):
     import torch
     (tmp_path / "RELEASE.json").write_text(json.dumps({"dependencies": {}}))
+    monkeypatch.setattr(portable.sys, "version_info", (3, 12, 4))
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     with pytest.raises(RuntimeError, match="no available CUDA device"):
         portable.check_runtime(tmp_path)

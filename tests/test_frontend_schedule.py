@@ -13,7 +13,7 @@ def serial_reference(lin, matrix, info, *, camera="main", lux_index=None, cct=No
     """The existing IPE arithmetic applied once to the whole image, without a pool."""
     tag = frontend.CAMERAS[camera][0]
     li = float(lux_index) if lux_index is not None else (
-        frontend.lux_index_from_ev(info.ev100) if info.ev100 else 300.0)
+        frontend.lux_index_from_ev(info.ev100) if info.ev100 is not None else 300.0)
     k = float(cct) if cct is not None else info.cct
     if ae is None:
         ae = frontend.meter(lin, li, camera)

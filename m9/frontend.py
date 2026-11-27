@@ -24,6 +24,8 @@ import rawpy
 
 from . import tuning
 from .ae import AEResult, meter
+from .metadata import ISO_FIELDS, iso_from_tags, read_tiff_ifds
+from .raw_runtime import require_safe_libraw
 
 SRGB_TO_XYZ = np.array([[0.4124564, 0.3575761, 0.1804375],
                         [0.2126729, 0.7151522, 0.0721750],
@@ -37,7 +39,7 @@ class RawInfo:
     fnumber: float = 0.0
     as_shot_neutral: np.ndarray | None = None
     cct: float = 5000.0
-    ev100: float = 0.0
+    ev100: float | None = None
     baseline_exposure: float = 0.0
     make: str = ""
     model: str = ""
@@ -92,32 +94,26 @@ def _rationals(v) -> np.ndarray:
 
 def dng_tags(path: str) -> dict:
     """Read TIFF/EXIF metadata without decoding pixels, including RAW SubIFDs."""
-    import tifffile
-    out = {}
-    with tifffile.TiffFile(path) as tf:
-        ifds = []
-
-        def visit(pages):
-            for page in pages:
-                tags = {t.name: t.value for t in page.tags.values()}
-                exif = tags.get("ExifTag")
-                if isinstance(exif, dict):
-                    tags.update(exif)
-                ifds.append(tags)
-                if page.pages is not None:
-                    visit(page.pages)
-
-        visit(tf.pages)
-        if not ifds:
-            raise ValueError("RAW file contains no TIFF image directories")
-        out.update(ifds[0])
-        for tags in ifds[1:]:
-            # Root metadata remains authoritative; RAW tags may live in a SubIFD.
-            for name, value in tags.items():
-                out.setdefault(name, value)
-        raw_ifds = [t for t in ifds if int(_num(t.get("PhotometricInterpretation"))) == 32803]
-        if raw_ifds:
-            out["_raw_ifd"] = max(raw_ifds, key=lambda t: _num(t.get("ImageWidth")) * _num(t.get("ImageLength")))
+    fields = {256: "ImageWidth", 257: "ImageLength", 259: "Compression",
+              262: "PhotometricInterpretation", 271: "Make", 272: "Model", 273: "StripOffsets",
+              274: "Orientation", 277: "SamplesPerPixel", 33422: "CFAPattern",
+              33434: "ExposureTime", 33437: "FNumber", 37377: "ShutterSpeedValue",
+              41989: "FocalLengthIn35mmFilm", 50706: "DNGVersion",
+              50719: "DefaultCropOrigin", 50720: "DefaultCropSize", 50721: "ColorMatrix1",
+              50722: "ColorMatrix2", 50728: "AsShotNeutral", 50730: "BaselineExposure",
+              50778: "CalibrationIlluminant1", 50779: "CalibrationIlluminant2", 50829: "ActiveArea",
+              **ISO_FIELDS}
+    ifds, _ = read_tiff_ifds(path, fields)
+    for tags in ifds:
+        tags.update(tags.pop("ExifTag", {}))
+    out = dict(ifds[0])
+    for tags in ifds[1:]:
+        # Root metadata remains authoritative; RAW tags may live in a SubIFD.
+        for name, value in tags.items():
+            out.setdefault(name, value)
+    raw_ifds = [t for t in ifds if int(_num(t.get("PhotometricInterpretation"))) == 32803]
+    if raw_ifds:
+        out["_raw_ifd"] = max(raw_ifds, key=lambda t: _num(t.get("ImageWidth")) * _num(t.get("ImageLength")))
     return out
 
 
@@ -188,6 +184,7 @@ def load_dng(path: str, half: bool = False) -> tuple[np.ndarray, np.ndarray, Raw
     17U Legend AWB (libawbcore CalLegendModeGain): gains are fixed to the sensor's calibrated
     D50 point times the AWBPreference shift, which is 1.0 for Legend; the AWB statistics
     still run and report the scene CCT used by the IQ tables and StyleTrans model choice."""
+    require_safe_libraw()
     info = RawInfo()
     tags = dng_tags(path)
     if "AsShotNeutral" in tags:
@@ -215,7 +212,7 @@ def load_dng(path: str, half: bool = False) -> tuple[np.ndarray, np.ndarray, Raw
 
     info.exposure_time = _num(tags.get("ExposureTime"))
     info.fnumber = _num(tags.get("FNumber"))
-    info.iso = _num(tags.get("ISOSpeedRatings") or tags.get("PhotographicSensitivity"))
+    info.iso = float(iso_from_tags(tags))
     info.baseline_exposure = _num(tags.get("BaselineExposure"))
     info.make = str(tags.get("Make", "")).strip()
     info.model = str(tags.get("Model", "")).strip()
@@ -388,7 +385,7 @@ def b2y_from_raw(lin: np.ndarray, cam2srgb: np.ndarray, info: RawInfo,
                  camera: str = "main") -> FrontEndResult:
     """Shared M9 front end for decoded DNG and native NEF camera RGB."""
     tag = CAMERAS[camera][0]
-    li = float(lux_index) if lux_index is not None else (lux_index_from_ev(info.ev100) if info.ev100 else 300.0)
+    li = float(lux_index) if lux_index is not None else (lux_index_from_ev(info.ev100) if info.ev100 is not None else 300.0)
     k = float(cct) if cct is not None else info.cct
 
     ae = meter(lin, li, camera)

@@ -633,8 +633,11 @@ def test_legacy_b2y_delegates_decoded_raw(monkeypatch):
     processing.assert_called_once_with(*values, lux_index=None, cct=None, ev=.3, camera="main")
 
 
-def test_load_dng_preserves_dual_matrix_and_half_option(monkeypatch):
+@pytest.mark.parametrize("high_iso", [False, True])
+def test_load_dng_preserves_dual_matrix_and_half_option(monkeypatch, high_iso):
     metadata = tags()
+    if high_iso:
+        metadata.update(ISOSpeedRatings=65535, SensitivityType=3, ISOSpeed=204800)
     metadata["ColorMatrix2"] = NIKON_XYZ_TO_CAM * 1.05
     metadata["CalibrationIlluminant1"] = 21
     metadata["CalibrationIlluminant2"] = 17
@@ -645,6 +648,7 @@ def test_load_dng_preserves_dual_matrix_and_half_option(monkeypatch):
     assert raw.kwargs["half_size"] is True
     assert rgb.dtype == np.float32 and matrix.dtype == np.float32
     assert info.extra["cct_source"] == "DNG dual-matrix AsShotNeutral"
+    assert info.iso == (204800 if high_iso else 200)
     assert 1500 <= info.cct <= 20000
 
 

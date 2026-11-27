@@ -2,6 +2,8 @@
 
 Use `matrix --baseline ... --bundle ... --output ...` from the development
 environment. Requires the owner's Z6 III/Z7 II fixtures and Adobe converter.
+Standalone `compare` requires all eight standard cases unless --config names
+the complete custom case inventory.
 """
 from __future__ import annotations
 
@@ -16,6 +18,13 @@ import time
 import traceback
 
 
+# The standard matrix is two cameras, two input routes and two resolutions.
+MATRIX_CASE_IDS = frozenset(f"{model}_{method}_{resolution}"
+                            for model in ("z6iii", "z7ii")
+                            for method in ("native", "dng")
+                            for resolution in ("original", "phone"))
+
+
 def sha(path):
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -28,11 +37,26 @@ def save(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _case_index(cases, label):
+    if not isinstance(cases, list):
+        raise ValueError(f"{label} must be a list of cases")
+    indexed = {}
+    for case in cases:
+        if not isinstance(case, dict) or not isinstance(case.get("id"), str) or not case["id"]:
+            raise ValueError(f"{label} contains an invalid case ID")
+        if case["id"] in indexed:
+            raise ValueError(f"{label} contains duplicate case ID: {case['id']}")
+        indexed[case["id"]] = case
+    return indexed
+
+
 def arm(root, config, output):
     sys.path.insert(0, str(root))
     from m9 import nef
     assert Path(nef.__file__).resolve().is_relative_to(root)
     cases = json.loads(config.read_text(encoding="utf-8"))
+    if not _case_index(cases, "Case configuration"):
+        raise ValueError("Case configuration is empty")
     results = []
     output.mkdir()
     os.environ["M9_WEIGHTS"] = str(root / "re" / "weights")
@@ -80,16 +104,31 @@ def matrix(baseline, bundle, output, z6, z7):
             subprocess.run([str(interpreter), "-B", "-u", script, "arm", "--root", str(source),
                             "--config", str(config), "--output", str(output / label)],
                            env=environment, cwd=output, stdout=log, stderr=subprocess.STDOUT, check=True)
-    compare(output / "source", output / "portable", output / "comparison.json")
+    compare(output / "source", output / "portable", output / "comparison.json", config=config)
 
 
-def compare(source, portable, output):
+def compare(source, portable, output, *, config=None):
     from PIL import Image
     reference = json.loads((source / "results.json").read_text(encoding="utf-8"))
     candidate = json.loads((portable / "results.json").read_text(encoding="utf-8"))
+    try:
+        expected = MATRIX_CASE_IDS
+        if config is not None:
+            expected = set(_case_index(json.loads(config.read_text(encoding="utf-8")), "Case configuration"))
+        if not expected:
+            raise ValueError("Case configuration is empty")
+        reference = _case_index(reference, "Source results")
+        candidate = _case_index(candidate, "Portable results")
+        for label, actual in (("Source", reference), ("Portable", candidate)):
+            missing, extra = expected - actual.keys(), actual.keys() - expected
+            if missing or extra:
+                raise ValueError(f"{label} case inventory differs: missing={sorted(missing)}, extra={sorted(extra)}")
+    except ValueError as error:
+        save(output, {"status": "FAIL", "matched_pairs": 0, "pairs": [], "inventory_error": str(error)})
+        raise RuntimeError(f"Incomplete portable comparison: {error}") from error
     comparisons = []
-    for left, right in zip(reference, candidate, strict=True):
-        assert left["id"] == right["id"]
+    for case_id in sorted(expected):
+        left, right = reference[case_id], candidate[case_id]
         if "error" in left or "error" in right:
             converter_blocked = "_dng_" in left["id"] and all(
                 "Cannot init cloud download cache" in item.get("error", "") for item in (left, right))
@@ -98,8 +137,12 @@ def compare(source, portable, output):
                                 "same_converter_failure": converter_blocked,
                                 "source_error": left.get("error"), "portable_error": right.get("error")})
             continue
-        with Image.open(left["report"]["output"]) as a, Image.open(right["report"]["output"]) as b:
-            checks = {"jpeg_bytes": left["jpeg_sha256"] == right["jpeg_sha256"],
+        source_jpeg, portable_jpeg = Path(left["report"]["output"]), Path(right["report"]["output"])
+        source_sha, portable_sha = sha(source_jpeg), sha(portable_jpeg)
+        with Image.open(source_jpeg) as a, Image.open(portable_jpeg) as b:
+            checks = {"jpeg_bytes": source_sha == portable_sha,
+                      "source_jpeg_record": source_sha == left["jpeg_sha256"],
+                      "portable_jpeg_record": portable_sha == right["jpeg_sha256"],
                       "source_hash": left["input_sha256"] == right["input_sha256"],
                       "dimensions": a.size == b.size,
                       "pixels": a.tobytes() == b.tobytes(),
@@ -238,6 +281,8 @@ def main():
     pairs = commands.add_parser("compare")
     for name in ("source", "portable", "output"):
         pairs.add_argument("--" + name, required=True, type=Path)
+    pairs.add_argument("--config", type=Path,
+                       help="expected cases.json; without it require the complete standard eight-case matrix")
     args = parser.parse_args()
     if args.command == "matrix":
         matrix(args.baseline.resolve(), args.bundle.resolve(), args.output.resolve(), args.z6.resolve(), args.z7.resolve())
@@ -246,7 +291,8 @@ def main():
     elif args.command == "gui":
         gui(args.bundle.resolve(), args.output.resolve(), args.z6.resolve(), args.z7.resolve())
     else:
-        compare(args.source.resolve(), args.portable.resolve(), args.output.resolve())
+        compare(args.source.resolve(), args.portable.resolve(), args.output.resolve(),
+                config=args.config.resolve() if args.config else None)
 
 
 if __name__ == "__main__":
